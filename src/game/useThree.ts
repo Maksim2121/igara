@@ -33,7 +33,10 @@ export function useThree(
     });
     ro.observe(container);
 
-    const stop = animateLoop((dt, elapsed) => animate(dt, elapsed, handle));
+    const stop = animateLoop((dt, elapsed) => {
+      animate(dt, elapsed, handle);
+      handle.renderer.render(handle.scene, handle.camera);
+    });
 
     return () => {
       stop();

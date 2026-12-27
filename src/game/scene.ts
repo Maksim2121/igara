@@ -58,7 +58,7 @@ export function setupScene(container: HTMLElement): SceneSetup {
   // warm sky fill + cool bounce
   const hemi = new THREE.HemisphereLight(0x9ab0c8, 0x3a3228, 0.7);
   scene.add(hemi);
-  const ambient = new THREE.AmbientLight(0x404850, 0.5);
+  const ambient = new THREE.AmbientLight(0x6a7480, 0.9);
   scene.add(ambient);
 
   return { renderer, scene, camera, resize, dispose: () => renderer.dispose() };
