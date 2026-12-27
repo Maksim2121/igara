@@ -28,20 +28,20 @@ export function createInitialState(): GameState {
   };
 }
 
-/** Upgrade existing v1 saves (no chips field, version 1) to v2. */
+/** Upgrade and sanitize older saves to the current shape. */
 export function migrate(raw: unknown): GameState | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as { version?: number; started?: boolean; faction?: string | null; resources?: Record<string, number> } & Partial<GameState>;
   if (!s.started || !s.faction) return null;
-  if ((s.version as number | undefined) === 1 || (s.resources && s.resources.chips === undefined)) {
-    return {
-      ...(s as unknown as GameState),
-      version: 2,
-      resources: { ...(s.resources as Resources), chips: 0 },
-      marches: [],
-    };
-  }
-  return s as GameState;
+  const clean: GameState = {
+    ...(s as unknown as GameState),
+    version: 2,
+    resources: { fuel: 0, scrap: 0, food: 0, energy: 0, chips: 0, ...(s.resources ?? {}) },
+    buildings: (s.buildings ?? []).filter((b) => Boolean(BUILDING_TYPES[b.type])),
+    reports: s.reports ?? [],
+    marches: s.marches ?? [],
+  };
+  return clean;
 }
 
 /* ---------------- deterministic world generation ---------------- */
@@ -148,8 +148,10 @@ export function buildingProd(
   type: BuildingTypeId,
   level: number,
 ): BuildingLevelProd | null {
-  if (level < 1) return null;
-  return BUILDING_TYPES[type].levels[Math.min(level, 20) - 1].prod;
+  const def = BUILDING_TYPES[type];
+  if (!def || level < 1) return null;
+  const entry = def.levels[Math.min(level, def.maxLevel) - 1];
+  return entry ? entry.prod : null;
 }
 
 type BuildingLevelProd = { fuel?: number; scrap?: number; food?: number; chips?: number; energyProd?: number; energyUse?: number };
@@ -184,7 +186,10 @@ export function buildDurationSeconds(type: BuildingTypeId, level: number, state:
   const buildTimeMult = state.faction ? FRACTIONS[state.faction].effects.buildTimeMult : 1;
   const hqLevel = state.buildings.find((b) => b.type === 'hq' && b.completeAt === null)?.level ?? 1;
   const hqSpeed = 1 + (hqLevel - 1) * 0.02;
-  return Math.max(2, Math.round((BUILDING_TYPES[type].levels[Math.min(level, 20) - 1].buildSeconds * buildTimeMult) / hqSpeed));
+  const def = BUILDING_TYPES[type];
+  const entry = def?.levels[Math.min(level, def.maxLevel) - 1];
+  if (!def || !entry) return 2;
+  return Math.max(2, Math.round((entry.buildSeconds * buildTimeMult) / hqSpeed));
 }
 
 export function canAfford(state: GameState, cost: Cost): boolean {

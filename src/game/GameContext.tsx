@@ -58,7 +58,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       if (!loaded) {
         try {
           const raw = localStorage.getItem(LS_KEY);
-          if (raw) loaded = JSON.parse(raw) as GameState;
+          if (raw) loaded = migrate(JSON.parse(raw));
         } catch {
           loaded = null;
         }
