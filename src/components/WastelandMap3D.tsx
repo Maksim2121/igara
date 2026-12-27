@@ -60,7 +60,7 @@ export function WastelandMap3D({ state, objects }: Props) {
       rendererRef.current = handle.renderer;
 
       const controls = createIsoControls(handle.camera, handle.renderer.domElement, {
-        bounds: { minX: -30, minZ: -30, maxX: 30, maxZ: 30 },
+        bounds: { minX: -65, minZ: -65, maxX: 65, maxZ: 65 },
       });
       controlsRef.current = controls;
 
@@ -208,7 +208,7 @@ export function WastelandMap3D({ state, objects }: Props) {
 
   // click select
   const onClick = (e: React.MouseEvent) => {
-    if (downRef.current && Math.hypot(e.clientX - downRef.current.x, e.clientY - downRef.current.y) > 6) return;
+    if (downRef.current && Math.hypot(e.clientX - downRef.current.x, e.clientY - downRef.current.y) > 5) return;
     if (!sceneRef.current || !cameraRef.current || !rendererRef.current) return;
     const picked = pickObject(
       { scene: sceneRef.current, camera: cameraRef.current as THREE.OrthographicCamera, renderer: rendererRef.current },

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { X, ChevronUp, Hammer, Lock, Info } from 'lucide-react';
+import { X, ChevronUp, Lock, Info, MapPin } from 'lucide-react';
 import { useThree, pickObject, type ThreeHandle } from '@/game/useThree';
-import { createIsoControls, createGround, createRoad, createWallSegment, createWatchtower, createLantern, createCrate, createDeadTree, type IsoControls } from '@/game/scene';
+import { createIsoControls, createGround, createRoad, createWallSegment, createWatchtower, createLantern, createCrate, createDeadTree, createFoundation, type IsoControls } from '@/game/scene';
 import { createBuildingModel } from '@/game/models';
 import { BUILDING_TYPES, CITADEL_SLOTS, type BuildingTypeId, type Cost, type GameState } from '@/game/types';
 import { buildDurationSeconds, canAfford, payCost } from '@/game/engine';
@@ -12,6 +12,15 @@ interface Props {
   zone: 'citadel' | 'fields';
   state: GameState;
 }
+
+const FIELD_POSITIONS: [BuildingTypeId, number, number][] = [
+  ['oil_pump', -8, -6],
+  ['scrap_mine', 6, -8],
+  ['hydro_farm', -6, 7],
+  ['junkyard', 8, 6],
+  ['power_gen', 0, 0],
+  ['geothermal', 12, 2],
+];
 
 function fmtTime(sec: number): string {
   if (sec < 60) return `${sec} с`;
@@ -165,12 +174,16 @@ export function Base3D({ zone, state }: Props) {
 
         addDecorations(handle.scene, 0, 0, 20, 16);
 
-        // buildings on slots
+        // buildings on slots; empty slots get foundations
         for (const slot of CITADEL_SLOTS) {
           const placed = state.buildings.find((b) => b.type === slot.type);
-          const level = placed?.level ?? 1;
-          const underConstr = placed?.completeAt != null && placed.completeAt > Date.now();
-          const model = underConstr ? buildConstructionSite(level) : createBuildingModel(slot.type, level);
+          let model: THREE.Object3D;
+          if (!placed) {
+            model = createFoundation();
+          } else {
+            const underConstr = placed.completeAt != null && placed.completeAt > Date.now();
+            model = underConstr ? buildConstructionSite(placed.level) : createBuildingModel(slot.type, placed.level);
+          }
           model.position.set(slot.x * 3, 0, slot.y * 3);
           model.userData.pickId = slot.type;
           model.userData.displayName = BUILDING_TYPES[slot.type].name;
@@ -179,16 +192,17 @@ export function Base3D({ zone, state }: Props) {
         }
       } else {
         /* ---------- RESOURCE FIELDS ---------- */
-        const types: BuildingTypeId[] = ['oil_pump', 'scrap_mine', 'hydro_farm', 'junkyard', 'power_gen', 'geothermal'];
-        const positions: [number, number][] = [
-          [-8, -6], [6, -8], [-6, 7], [8, 6], [0, 0], [12, 2],
-        ];
-        types.forEach((t, i) => {
-          const [x, z] = positions[i];
+        const types = FIELD_POSITIONS;
+        types.forEach(([, x, z], i) => {
+          const t = types[i][0];
           const placed = state.buildings.find((b) => b.type === t);
-          const level = placed?.level ?? 1;
-          const underConstr = placed?.completeAt != null && placed.completeAt > Date.now();
-          const model = underConstr ? buildConstructionSite(level) : createBuildingModel(t, level);
+          let model: THREE.Object3D;
+          if (!placed) {
+            model = createFoundation();
+          } else {
+            const underConstr = placed.completeAt != null && placed.completeAt > Date.now();
+            model = underConstr ? buildConstructionSite(placed.level) : createBuildingModel(t, placed.level);
+          }
           model.position.set(x, 0, z);
           model.userData.pickId = t;
           model.userData.displayName = BUILDING_TYPES[t].name;
@@ -237,7 +251,7 @@ export function Base3D({ zone, state }: Props) {
       downPos = { x: e.clientX, y: e.clientY };
     };
     const onClick = (e: MouseEvent) => {
-      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return; // it was a drag
+      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return; // it was a drag
       if (!sceneRef.current || !cameraRef.current || !rendererRef.current) return;
       const picked = pickObject(
         { scene: sceneRef.current, camera: cameraRef.current as THREE.OrthographicCamera, renderer: rendererRef.current },
@@ -265,6 +279,29 @@ export function Base3D({ zone, state }: Props) {
   const level = placed?.level ?? 1;
   const underConstr = placed?.completeAt != null && placed.completeAt > now;
   const nextLevel = (placed?.level ?? 0) + 1;
+
+  // project building anchors into screen space for HTML markers
+  const [markers, setMarkers] = useState<{ type: BuildingTypeId; x: number; y: number; label: string; placed: boolean }[]>([]);
+  useEffect(() => {
+    const camera = cameraRef.current;
+    const renderer = rendererRef.current;
+    if (!camera || !renderer) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const slots: { type: BuildingTypeId; x: number; z: number }[] =
+      zone === 'citadel'
+        ? CITADEL_SLOTS.map((s) => ({ type: s.type, x: s.x * 3, z: s.y * 3 }))
+        : FIELD_POSITIONS.map(([t, x, z]) => ({ type: t, x, z }));
+    const v = new THREE.Vector3();
+    const next = slots.map((s) => {
+      v.set(s.x, 6.5, s.z);
+      v.project(camera);
+      const px = (v.x * 0.5 + 0.5) * rect.width;
+      const py = (-v.y * 0.5 + 0.5) * rect.height;
+      const isPlaced = stateRef.current.buildings.some((b) => b.type === s.type);
+      return { type: s.type, x: px, y: py, label: BUILDING_TYPES[s.type].name, placed: isPlaced };
+    });
+    setMarkers((prev) => (prev.length === next.length && prev.every((m, i) => m.type === next[i].type && Math.abs(m.x - next[i].x) < 1 && Math.abs(m.y - next[i].y) < 1) ? prev : next));
+  }, [now, zone]);
 
   const handleAction = () => {
     if (!selected) return;
@@ -305,6 +342,27 @@ export function Base3D({ zone, state }: Props) {
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="absolute inset-0" />
+      {/* clickable HTML labels anchored over each building in 3D space */}
+      {markers.map((m) => (
+        <button
+          key={m.type}
+          className={`absolute z-20 -translate-x-1/2 -translate-y-full whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-bold border transition-colors ${
+            selected === m.type
+              ? 'bg-amber text-steel-950 border-amber'
+              : m.placed
+                ? 'bg-steel-900/85 text-steel-100 border-steel-500 hover:bg-steel-800'
+                : 'bg-steel-900/60 text-amber border-amber/50 border-dashed hover:bg-steel-800'
+          }`}
+          style={{ left: m.x, top: m.y - 8 }}
+          onClick={() => setSelected(m.type)}
+        >
+          {m.placed ? (
+            `${m.label} Ур.${state.buildings.find((b) => b.type === m.type)?.level ?? 1}`
+          ) : (
+            <span className="flex items-center gap-1"><MapPin size={11} /> {m.label} · построить</span>
+          )}
+        </button>
+      ))}
       {/* selected building panel */}
       {selectedType && (
         <div className="absolute left-2 right-2 bottom-2 z-30 sm:left-auto sm:right-4 sm:bottom-4 sm:w-96 panel p-4 anim-slide-up">

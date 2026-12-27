@@ -22,8 +22,8 @@ export function setupScene(container: HTMLElement): SceneSetup {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d0f12);
-  scene.fog = new THREE.Fog(0x0d0f12, 60, 140);
+  scene.background = new THREE.Color(0xaebfc9);
+  scene.fog = new THREE.FogExp2(0xb8c2c8, 0.0072);
 
   const frustum = 22;
   const aspect = container.clientWidth / Math.max(1, container.clientHeight);
@@ -42,23 +42,23 @@ export function setupScene(container: HTMLElement): SceneSetup {
   };
   resize(container.clientWidth, container.clientHeight);
 
-  // sun
-  const sun = new THREE.DirectionalLight(0xffe8c0, 2.2);
-  sun.position.set(24, 36, 14);
+  // bright midday sun, warm tint
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+  sun.position.set(30, 44, 18);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -40;
-  sun.shadow.camera.right = 40;
-  sun.shadow.camera.top = 40;
-  sun.shadow.camera.bottom = -40;
-  sun.shadow.camera.far = 120;
+  sun.shadow.camera.left = -60;
+  sun.shadow.camera.right = 60;
+  sun.shadow.camera.top = 60;
+  sun.shadow.camera.bottom = -60;
+  sun.shadow.camera.far = 180;
   sun.shadow.bias = -0.0004;
   scene.add(sun);
 
-  // warm sky fill + cool bounce
-  const hemi = new THREE.HemisphereLight(0x9ab0c8, 0x3a3228, 0.7);
+  // warm sky fill + earth bounce
+  const hemi = new THREE.HemisphereLight(0xbfd4e8, 0x8a7a5a, 0.95);
   scene.add(hemi);
-  const ambient = new THREE.AmbientLight(0x6a7480, 0.9);
+  const ambient = new THREE.AmbientLight(0x8a949c, 0.7);
   scene.add(ambient);
 
   return { renderer, scene, camera, resize, dispose: () => renderer.dispose() };
@@ -91,8 +91,8 @@ export function createIsoControls(
 ): IsoControls {
   const target = new THREE.Vector3(0, 0, 0);
   const distance = 60;
-  const minZoom = opts?.minZoom ?? 0.45;
-  const maxZoom = opts?.maxZoom ?? 2.2;
+  const minZoom = opts?.minZoom ?? 0.3;
+  const maxZoom = opts?.maxZoom ?? 3;
   let zoomLevel = 1;
 
   const apply = () => {
@@ -159,7 +159,7 @@ export function createIsoControls(
   };
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    zoomLevel = THREE.MathUtils.clamp(zoomLevel * (e.deltaY < 0 ? 1.1 : 0.9), minZoom, maxZoom);
+    zoomLevel = THREE.MathUtils.clamp(zoomLevel * (e.deltaY < 0 ? 1.06 : 0.943), minZoom, maxZoom);
     camera.zoom = zoomLevel;
     camera.updateProjectionMatrix();
   };
@@ -192,6 +192,35 @@ export function createIsoControls(
       dom.removeEventListener('wheel', onWheel);
     },
   };
+}
+
+/** Empty construction pad: concrete foundation with glowing "+" marker. */
+export function createFoundation(): THREE.Group {
+  const g = new THREE.Group();
+  const slab = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.3, 3.2),
+    new THREE.MeshStandardMaterial({ color: 0x8a8578, roughness: 0.95 }),
+  );
+  slab.position.y = 0.15;
+  slab.receiveShadow = true;
+  g.add(slab);
+  // corner stakes
+  const stakeMat = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 0.9 });
+  for (const [sx, sz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]] as const) {
+    const stake = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1, 0.18), stakeMat);
+    stake.position.set(sx, 0.5, sz);
+    stake.castShadow = true;
+    g.add(stake);
+  }
+  // glowing "+"
+  const plusMat = new THREE.MeshBasicMaterial({ color: 0xffc040 });
+  const plusV = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 1.6), plusMat);
+  plusV.position.y = 0.36;
+  const plusH = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.5), plusMat);
+  plusH.position.y = 0.36;
+  plusV.userData.pulse = true;
+  g.add(plusV, plusH);
+  return g;
 }
 
 /** Animated loop helper with delta seconds. */
