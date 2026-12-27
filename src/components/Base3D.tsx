@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { X, ChevronUp, Lock, Info, MapPin } from 'lucide-react';
+import { X, ChevronUp, Lock, Info, Hammer } from 'lucide-react';
 import { useThree, pickObject, type ThreeHandle } from '@/game/useThree';
-import { createIsoControls, createGround, createRoad, createWallSegment, createWatchtower, createLantern, createCrate, createDeadTree, createFoundation, type IsoControls } from '@/game/scene';
+import { createIsoControls, createGround, createRoad, createWallSegment, createWatchtower, createLantern, createCrate, createDeadTree, type IsoControls } from '@/game/scene';
 import { createBuildingModel } from '@/game/models';
 import { BUILDING_TYPES, CITADEL_SLOTS, type BuildingTypeId, type Cost, type GameState } from '@/game/types';
 import { buildDurationSeconds, canAfford, payCost } from '@/game/engine';
@@ -174,16 +174,13 @@ export function Base3D({ zone, state }: Props) {
 
         addDecorations(handle.scene, 0, 0, 20, 16);
 
-        // buildings on slots; empty slots get foundations
+        // buildings on slots; empty slots stay empty until built via the Build menu
         for (const slot of CITADEL_SLOTS) {
           const placed = state.buildings.find((b) => b.type === slot.type);
-          let model: THREE.Object3D;
-          if (!placed) {
-            model = createFoundation();
-          } else {
-            const underConstr = placed.completeAt != null && placed.completeAt > Date.now();
-            model = underConstr ? buildConstructionSite(placed.level) : createBuildingModel(slot.type, placed.level);
-          }
+          if (!placed && slot.type !== 'hq') continue;
+          const level = placed?.level ?? 1;
+          const underConstr = placed?.completeAt != null && placed.completeAt > Date.now();
+          const model = underConstr ? buildConstructionSite(level) : createBuildingModel(slot.type, level);
           model.position.set(slot.x * 3, 0, slot.y * 3);
           model.userData.pickId = slot.type;
           model.userData.displayName = BUILDING_TYPES[slot.type].name;
@@ -196,13 +193,9 @@ export function Base3D({ zone, state }: Props) {
         types.forEach(([, x, z], i) => {
           const t = types[i][0];
           const placed = state.buildings.find((b) => b.type === t);
-          let model: THREE.Object3D;
-          if (!placed) {
-            model = createFoundation();
-          } else {
-            const underConstr = placed.completeAt != null && placed.completeAt > Date.now();
-            model = underConstr ? buildConstructionSite(placed.level) : createBuildingModel(t, placed.level);
-          }
+          if (!placed) return;
+          const underConstr = placed.completeAt != null && placed.completeAt > Date.now();
+          const model = underConstr ? buildConstructionSite(placed.level) : createBuildingModel(t, placed.level);
           model.position.set(x, 0, z);
           model.userData.pickId = t;
           model.userData.displayName = BUILDING_TYPES[t].name;
@@ -280,28 +273,36 @@ export function Base3D({ zone, state }: Props) {
   const underConstr = placed?.completeAt != null && placed.completeAt > now;
   const nextLevel = (placed?.level ?? 0) + 1;
 
-  // project building anchors into screen space for HTML markers
-  const [markers, setMarkers] = useState<{ type: BuildingTypeId; x: number; y: number; label: string; placed: boolean }[]>([]);
-  useEffect(() => {
-    const camera = cameraRef.current;
-    const renderer = rendererRef.current;
-    if (!camera || !renderer) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    const slots: { type: BuildingTypeId; x: number; z: number }[] =
-      zone === 'citadel'
-        ? CITADEL_SLOTS.map((s) => ({ type: s.type, x: s.x * 3, z: s.y * 3 }))
-        : FIELD_POSITIONS.map(([t, x, z]) => ({ type: t, x, z }));
-    const v = new THREE.Vector3();
-    const next = slots.map((s) => {
-      v.set(s.x, 6.5, s.z);
-      v.project(camera);
-      const px = (v.x * 0.5 + 0.5) * rect.width;
-      const py = (-v.y * 0.5 + 0.5) * rect.height;
-      const isPlaced = stateRef.current.buildings.some((b) => b.type === s.type);
-      return { type: s.type, x: px, y: py, label: BUILDING_TYPES[s.type].name, placed: isPlaced };
+  // build menu: citadel-only building types not yet constructed
+  const [buildOpen, setBuildOpen] = useState(false);
+  const buildable = zone === 'citadel'
+    ? (['military_hq', 'storage', 'trade', 'radar', 'barracks', 'factory', 'diplomat', 'lab'] as BuildingTypeId[]).filter((t) => !state.buildings.some((b) => b.type === t))
+    : (['oil_pump', 'scrap_mine', 'hydro_farm', 'junkyard', 'power_gen', 'geothermal'] as BuildingTypeId[]).filter((t) => !state.buildings.some((b) => b.type === t));
+
+  const handleBuild = (type: BuildingTypeId) => {
+    const bt = BUILDING_TYPES[type];
+    const cost = bt.levels[0].cost;
+    const cur = stateRef.current;
+    if (!canAfford(cur, cost)) return;
+    const dur = buildDurationSeconds(type, 1, cur);
+    update((draft) => {
+      payCost(draft, cost);
+      draft.buildings.push({
+        id: `b-${type}`,
+        type,
+        x: 0,
+        y: 0,
+        level: 1,
+        builtAt: Date.now(),
+        completeAt: Date.now() + dur * 1000,
+      });
     });
-    setMarkers((prev) => (prev.length === next.length && prev.every((m, i) => m.type === next[i].type && Math.abs(m.x - next[i].x) < 1 && Math.abs(m.y - next[i].y) < 1) ? prev : next));
-  }, [now, zone]);
+    addReport({
+      title: `Начато строительство: ${bt.name}`,
+      body: `Завершение через ${fmtTime(dur)}.`,
+      kind: 'build',
+    });
+  };
 
   const handleAction = () => {
     if (!selected) return;
@@ -342,27 +343,56 @@ export function Base3D({ zone, state }: Props) {
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="absolute inset-0" />
-      {/* clickable HTML labels anchored over each building in 3D space */}
-      {markers.map((m) => (
+      {/* build menu */}
+      {buildOpen && (
+        <div className="absolute inset-0 z-40 bg-black/70 anim-fade-in" onClick={() => setBuildOpen(false)}>
+          <div
+            className="panel absolute left-2 right-2 bottom-2 sm:left-auto sm:right-4 sm:bottom-4 sm:w-96 max-h-[70vh] overflow-y-auto p-4 anim-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="font-bold text-amber uppercase tracking-wider text-sm">Строительство</div>
+              <button className="btn !p-1.5" onClick={() => setBuildOpen(false)} aria-label="Закрыть">
+                <X size={14} />
+              </button>
+            </div>
+            {buildable.length === 0 ? (
+              <div className="text-sm text-steel-300 py-4 text-center">Все здания этой зоны уже построены.</div>
+            ) : (
+              <div className="space-y-2">
+                {buildable.map((t) => {
+                  const bt = BUILDING_TYPES[t];
+                  const cost = bt.levels[0].cost;
+                  const dur = buildDurationSeconds(t, 1, state);
+                  const ok = canAfford(state, cost);
+                  return (
+                    <button
+                      key={t}
+                      className={`w-full text-left panel-solid p-3 transition-opacity ${ok ? 'hover:opacity-100 opacity-90' : 'opacity-50'}`}
+                      onClick={() => { handleBuild(t); setBuildOpen(false); }}
+                    >
+                      <div className="text-sm font-bold text-steel-100">{bt.name}</div>
+                      <div className="text-xs text-steel-300 mt-0.5">{bt.desc}</div>
+                      <div className="text-xs mt-1" style={{ color: ok ? 'var(--steel-200)' : 'var(--danger)' }}>
+                        {costString(cost)} · {fmtTime(dur)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {/* build button */}
+      {!buildOpen && (
         <button
-          key={m.type}
-          className={`absolute z-20 -translate-x-1/2 -translate-y-full whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-bold border transition-colors ${
-            selected === m.type
-              ? 'bg-amber text-steel-950 border-amber'
-              : m.placed
-                ? 'bg-steel-900/85 text-steel-100 border-steel-500 hover:bg-steel-800'
-                : 'bg-steel-900/60 text-amber border-amber/50 border-dashed hover:bg-steel-800'
-          }`}
-          style={{ left: m.x, top: m.y - 8 }}
-          onClick={() => setSelected(m.type)}
+          className="btn btn-primary absolute left-2 right-2 bottom-2 z-30 sm:left-auto sm:right-4 sm:bottom-4 sm:w-96 anim-slide-up"
+          onClick={() => setBuildOpen(true)}
         >
-          {m.placed ? (
-            `${m.label} Ур.${state.buildings.find((b) => b.type === m.type)?.level ?? 1}`
-          ) : (
-            <span className="flex items-center gap-1"><MapPin size={11} /> {m.label} · построить</span>
-          )}
+          <Hammer size={15} /> Строить
         </button>
-      ))}
+      )}
       {/* selected building panel */}
       {selectedType && (
         <div className="absolute left-2 right-2 bottom-2 z-30 sm:left-auto sm:right-4 sm:bottom-4 sm:w-96 panel p-4 anim-slide-up">

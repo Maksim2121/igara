@@ -1,6 +1,7 @@
 import type {
   BuildingTypeId,
   Cost,
+  FactionId,
   GameState,
   MapZone,
   ResourceKey,

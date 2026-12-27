@@ -36,7 +36,7 @@ function terrainHeight(x: number, z: number): number {
 export function WastelandMap3D({ state, objects }: Props) {
   const { update, addReport } = useGame();
   const [selected, setSelected] = useState<SelectedObj | null>(null);
-  const [marchTick, setMarchTick] = useState(0);
+  const [camPos, setCamPos] = useState({ x: 0, y: 0 });
   const controlsRef = useRef<IsoControls | null>(null);
   const pickablesRef = useRef<THREE.Object3D[]>([]);
   const markerRefs = useRef<Map<string, THREE.Object3D>>(new Map());
@@ -176,7 +176,13 @@ export function WastelandMap3D({ state, objects }: Props) {
       }
     },
     (dt, elapsed, handle) => {
-      setMarchTick((t) => (t + 1) % 1000);
+      // show free-camera position (grid coords), updated only when it changes
+      const t = controlsRef.current?.target;
+      if (t) {
+        const gx = Math.round(t.x / CELL + MAP_SIZE / 2);
+        const gy = Math.round(t.z / CELL + MAP_SIZE / 2);
+        setCamPos((p) => (p.x !== gx || p.y !== gy ? { x: gx, y: gy } : p));
+      }
       handle.scene.traverse((o) => {
         if (o.userData.spinSlow) o.rotation.y += dt * 0.8;
         if (o.userData.wobble) o.scale.setScalar(1 + Math.sin(elapsed * 4 + o.position.x) * 0.12);
@@ -252,11 +258,14 @@ export function WastelandMap3D({ state, objects }: Props) {
   };
 
   const backToBase = () => {
-    controlsRef.current?.pan(state.baseCoord.x - MAP_SIZE / 2, state.baseCoord.y - MAP_SIZE / 2);
-    controlsRef.current?.update();
+    const controls = controlsRef.current;
+    if (!controls) return;
+    // center on the player base world position
+    const bx = (state.baseCoord.x - MAP_SIZE / 2) * CELL;
+    const bz = (state.baseCoord.y - MAP_SIZE / 2) * CELL;
+    controls.pan(bx - controls.target.x, bz - controls.target.z);
+    controls.update();
   };
-
-  void marchTick;
 
   const actionLabel: Record<WorldAction, string> = { attack: 'Атаковать', recon: 'Разведка', gather: 'Сбор' };
 
@@ -270,7 +279,7 @@ export function WastelandMap3D({ state, objects }: Props) {
         </button>
       </div>
       <div className="absolute top-2 left-2 z-20 panel px-3 py-1.5 text-xs text-steel-300 pointer-events-none">
-        Пустошь · тяните для обзора · колесо — зум · клик по объекту — действие
+        Пустошь · X:{camPos.x} Y:{camPos.y} · тяните для обзора · колесо — зум · клик по объекту — действие
       </div>
 
       {selected && (
